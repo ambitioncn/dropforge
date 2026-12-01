@@ -11,6 +11,7 @@ from .adapters import (
     BlockedFallbackAdapter,
     OpenClawBrowserAdapter,
     OpenClawBrowserClient,
+    OpenClawVisibleCatalogAdapter,
     ShopifyAdapter,
     SalesforceCommerceCloudCategoryAdapter,
 )
@@ -80,6 +81,7 @@ def make_engine(config: Config, state: StateStore, *, emit_changes: bool) -> Mon
     adapters = {
         "shopify": shopify,
         "shopify_browser": BlockedFallbackAdapter(shopify, browser),
+        "shopify_visible": OpenClawVisibleCatalogAdapter(browser.client),
         "sfcc_category": sfcc,
     }
     purchase_notifier = (

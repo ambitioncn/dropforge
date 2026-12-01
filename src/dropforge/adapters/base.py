@@ -13,5 +13,9 @@ class AdapterBlocked(AdapterError):
     pass
 
 
+class AdapterVisible(AdapterError):
+    """Storefront cards are visible, but inventory and variants are unverified."""
+
+
 class Adapter(Protocol):
     def discover(self, target: DropTarget) -> list[Product]: ...

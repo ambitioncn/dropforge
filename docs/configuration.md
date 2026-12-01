@@ -30,7 +30,12 @@ under the operator's `.local/state/dropforge` directory.
 Every target needs a unique `id`, HTTPS `store`, non-empty query, and polling
 interval of at least five seconds. `adapter = "shopify"` uses only public
 endpoints. `adapter = "shopify_browser"` permits the bounded read-only browser
-fallback only for HTTP 401, 403, or 429 blocking. `adapter = "sfcc_category"`
+fallback only for HTTP 401, 403, or 429 blocking. `adapter = "shopify_visible"`
+reads rendered storefront product cards in a temporary headed OpenClaw tab,
+without requesting `/products.json`. It records `catalog_visible` with public
+shoe-card text and zero purchase candidates; displayed cards never prove stock,
+size, variant, or checkout availability. A purchase policy is rejected for this
+adapter. `adapter = "sfcc_category"`
 reads public Salesforce Commerce Cloud category product tiles and treats
 401/403/429 responses as blocked.
 

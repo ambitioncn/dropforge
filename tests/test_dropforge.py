@@ -9,14 +9,22 @@ from pathlib import Path
 from subprocess import CompletedProcess
 from unittest.mock import patch
 
-from dropforge.adapters.base import AdapterBlocked, AdapterError
+from dropforge.adapters.base import AdapterBlocked, AdapterError, AdapterVisible
 from dropforge.adapters.fallback import BlockedFallbackAdapter
-from dropforge.adapters.openclaw_browser import OpenClawBrowserAdapter, OpenClawBrowserClient
+from dropforge.adapters.openclaw_browser import (
+    VISIBLE_CATALOG_SCRIPT,
+    OpenClawBrowserAdapter,
+    OpenClawBrowserClient,
+    OpenClawVisibleCatalogAdapter,
+)
 from dropforge.adapters.shopify import ShopifyAdapter
 from dropforge.adapters.sfcc import SalesforceCommerceCloudCategoryAdapter, products_from_sfcc_category
 from dropforge.config import load_config
 from dropforge.engine import MonitorEngine
-from dropforge.models import DropTarget, MatchRule, Observation, Product, Variant, variant_matches_size
+from dropforge.models import (
+    DropTarget, MatchRule, Observation, Product, StandingPurchasePolicy, Variant,
+    variant_matches_size,
+)
 from dropforge.state import StateStore
 
 
@@ -103,6 +111,22 @@ class ModelTests(unittest.TestCase):
         second = Observation("drop-one", "error", 2, detail="connection reset")
         self.assertEqual(first.digest, second.digest)
 
+    def test_visible_catalog_changes_digest_without_available_candidates(self):
+        first = Observation("shoes", "catalog_visible", 1, detail="AIR FORCE 1 sold out")
+        second = Observation("shoes", "catalog_visible", 2, detail="NEW JORDAN stock unknown")
+        self.assertNotEqual(first.digest, second.digest)
+        self.assertEqual(first.candidates, ())
+
+    def test_visible_catalog_rejects_purchase_policy(self):
+        base = target()
+        visible = DropTarget(
+            id=base.id, adapter="shopify_visible", store=base.store, query=base.query,
+            interval_seconds=base.interval_seconds, match=base.match,
+            purchase=StandingPurchasePolicy(("L",), 1, 14000, "USD", "/runner", "/secret"),
+        )
+        with self.assertRaisesRegex(ValueError, "cannot have a purchase policy"):
+            visible.validate()
+
 
 class ConfigTests(unittest.TestCase):
     def test_example_config(self):
@@ -188,6 +212,61 @@ class SalesforceCommerceCloudAdapterTests(unittest.TestCase):
 
 
 class BrowserAdapterTests(unittest.TestCase):
+    def test_visible_catalog_uses_rendered_cards_only_and_never_claims_stock(self):
+        class Client:
+            def discover(self, _store, _label, *, script, require_headed):
+                self.script = script
+                self.require_headed = require_headed
+                return {"status": "catalog_visible", "cards": [
+                    {"title": "AIR FORCE 1 ‘07 RS", "label": "AIR FORCE 1 ‘07 RS WHITE SOLD OUT", "sold_out": True},
+                    {"title": "NEW JORDAN", "label": "NEW JORDAN", "sold_out": False},
+                    {"title": "CACTUS TEE", "label": "CACTUS TEE", "sold_out": False},
+                ]}
+
+        client = Client()
+        shoe = target()
+        shoe = DropTarget(
+            id=shoe.id, adapter="shopify_visible", store=shoe.store, query=shoe.query,
+            interval_seconds=shoe.interval_seconds,
+            match=MatchRule(title_any_contains=("air force", "jordan"), sizes=("9.5",)),
+        )
+        with self.assertRaises(AdapterVisible) as caught:
+            OpenClawVisibleCatalogAdapter(client).discover(shoe)
+        self.assertIn("2 matching shoes", str(caught.exception))
+        self.assertIn("SOLD OUT (sold out)", str(caught.exception))
+        self.assertIn("NEW JORDAN (stock unknown)", str(caught.exception))
+        self.assertIn(".RaffleMulti__item", client.script)
+        self.assertNotIn("fetch(", client.script)
+        self.assertEqual(client.script, VISIBLE_CATALOG_SCRIPT)
+        self.assertTrue(client.require_headed)
+
+    def test_visible_catalog_refuses_headless_browser_before_open(self):
+        calls = []
+
+        def runner(args, _timeout):
+            calls.append(args)
+            return CompletedProcess(args, 0, stdout=json.dumps({"headless": True}), stderr="")
+
+        client = OpenClawBrowserClient(runner=runner)
+        with self.assertRaisesRegex(AdapterError, "headed browser is required"):
+            client.discover("https://shop.example.com", "owned-tab", require_headed=True)
+        self.assertEqual(len(calls), 1)
+        self.assertIn("status", calls[0])
+        self.assertNotIn("open", calls[0])
+
+    def test_visible_catalog_challenge_is_blocked_and_empty_cards_fail_closed(self):
+        class Client:
+            def __init__(self, payload):
+                self.payload = payload
+
+            def discover(self, _store, _label, *, script, require_headed):
+                return self.payload
+
+        with self.assertRaises(AdapterBlocked):
+            OpenClawVisibleCatalogAdapter(Client({"status": "blocked", "reason": "challenge"})).discover(target())
+        with self.assertRaises(AdapterError):
+            OpenClawVisibleCatalogAdapter(Client({"status": "catalog_visible", "cards": []})).discover(target())
+
     def test_browser_payload_is_normalized_and_owned_tab_is_closed(self):
         calls = []
 
@@ -327,6 +406,23 @@ class BrowserAdapterTests(unittest.TestCase):
 
 
 class EngineTests(unittest.IsolatedAsyncioTestCase):
+    async def test_visible_catalog_is_deduplicated_and_never_available(self):
+        changes = []
+        first = MonitorEngine(
+            adapters={"fake": RaisingAdapter(AdapterVisible("AIR FORCE 1 sold out"))},
+            state=self.state, on_change=changes.append,
+        )
+        next_shoe = MonitorEngine(
+            adapters={"fake": RaisingAdapter(AdapterVisible("NEW JORDAN stock unknown"))},
+            state=self.state, on_change=changes.append,
+        )
+        self.assertEqual((await first.check(target())).status, "catalog_visible")
+        await first.check(target())
+        await next_shoe.check(target())
+        self.assertEqual(len(changes), 2)
+        self.assertTrue(all(not item.candidates for item in changes))
+        self.assertEqual(len(self.state.events()), 2)
+
     async def asyncSetUp(self):
         self.temp = tempfile.TemporaryDirectory()
         self.state = StateStore(Path(self.temp.name) / "state.db")

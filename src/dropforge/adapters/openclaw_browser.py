@@ -8,7 +8,7 @@ from collections.abc import Callable
 from typing import Any
 
 from ..models import DropTarget, Product
-from .base import AdapterBlocked, AdapterError
+from .base import AdapterBlocked, AdapterError, AdapterVisible
 from .shopify import product_from_shopify
 
 
@@ -54,6 +54,42 @@ try {
 } catch (_error) {
   return {dropforgeVersion: 1, status: 'error', reason: 'browser product response was not JSON'};
 }
+""".strip()
+
+VISIBLE_CATALOG_SCRIPT = r"""
+const blockedSelector = [
+  'iframe[src*="captcha" i]', 'iframe[src*="challenge" i]',
+  '[data-sitekey]', '#challenge-form', 'form[action*="/password"]'
+].join(',');
+const path = location.pathname.toLowerCase();
+const title = document.title.toLowerCase();
+if (document.querySelector(blockedSelector) ||
+    ['/challenge', '/checkpoint', '/password'].some(part => path.includes(part)) ||
+    ['attention required', 'just a moment', 'verify you are human'].some(part => title.includes(part))) {
+  return {dropforgeVersion: 1, status: 'blocked', reason: 'browser challenge or storefront password detected'};
+}
+const cards = [];
+for (const tile of [...document.querySelectorAll('.RaffleMulti__item')].slice(0, 40)) {
+  const heading = tile.querySelector('.PI__title');
+  if (!heading || !heading.getClientRects().length) continue;
+  const name = (heading.innerText || '').trim().slice(0, 160);
+  if (!name) continue;
+  cards.push({title: name, label: (tile.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 220),
+    sold_out: Boolean(tile.querySelector('.PI__out-of-stock'))});
+}
+for (const anchor of [...document.querySelectorAll('a.PGI__title-link[href]')].slice(0, 100)) {
+  if (!anchor.getClientRects().length) continue;
+  const url = new URL(anchor.href, location.href);
+  if (url.origin !== location.origin || !url.pathname.startsWith('/products/')) continue;
+  const name = (anchor.innerText || '').trim().slice(0, 160);
+  if (!name) continue;
+  cards.push({title: name, label: name,
+    sold_out: Boolean(anchor.closest('.PGI')?.querySelector('.PGI__out-of-stock'))});
+}
+if (!cards.length) {
+  return {dropforgeVersion: 1, status: 'blocked', reason: 'no visible product cards on storefront'};
+}
+return {dropforgeVersion: 1, status: 'catalog_visible', cards: cards.slice(0, 100)};
 """.strip()
 
 
@@ -180,7 +216,12 @@ class OpenClawBrowserClient:
         if last_error is not None:
             raise last_error
 
-    def discover(self, store: str, label: str) -> dict[str, Any]:
+    def discover(
+        self, store: str, label: str, *, script: str = DISCOVERY_SCRIPT,
+        require_headed: bool = False,
+    ) -> dict[str, Any]:
+        if require_headed and self._run("status").get("headless") is not False:
+            raise AdapterError("headed browser is required for visible catalog")
         completed = False
         target_handle: str | None = None
         try:
@@ -223,7 +264,7 @@ class OpenClawBrowserClient:
                         "--timeout-ms",
                         str(round(self.timeout * 1000)),
                         "--fn",
-                        DISCOVERY_SCRIPT,
+                        script,
                     )
                     break
                 except AdapterError as exc:
@@ -263,3 +304,41 @@ class OpenClawBrowserAdapter:
         if not isinstance(products, list) or not all(isinstance(item, dict) for item in products):
             raise AdapterError("browser discovery returned invalid products")
         return [product_from_shopify(item, target.store) for item in products]
+
+
+class OpenClawVisibleCatalogAdapter:
+    """Observe rendered product cards only; never assert variant availability."""
+
+    def __init__(self, client: OpenClawBrowserClient):
+        self.client = client
+
+    def discover(self, target: DropTarget) -> list[Product]:
+        label = f"dropforge-{target.id}-{uuid.uuid4().hex[:8]}"
+        payload = self.client.discover(
+            target.store, label, script=VISIBLE_CATALOG_SCRIPT, require_headed=True
+        )
+        status = payload.get("status")
+        if status == "blocked":
+            raise AdapterBlocked(str(payload.get("reason") or "storefront unavailable"))
+        if status != "catalog_visible":
+            raise AdapterError("browser visible catalog returned no valid status")
+        cards = payload.get("cards")
+        if not isinstance(cards, list) or not 1 <= len(cards) <= 100:
+            raise AdapterError("browser visible catalog returned invalid cards")
+        matches: list[str] = []
+        for item in cards:
+            if not isinstance(item, dict) or not isinstance(item.get("title"), str):
+                raise AdapterError("browser visible catalog returned invalid card")
+            title = " ".join(item["title"].split())[:160]
+            if not title:
+                continue
+            product = Product(id="visible", title=title, handle="", url=target.store)
+            if target.match.matches_product(product):
+                label = " ".join(str(item.get("label") or title).split())[:160]
+                state = "sold out" if item.get("sold_out") is True else "stock unknown"
+                matches.append(f"{label} ({state})")
+        summary = "; ".join(sorted(set(matches))[:8])
+        detail = f"{len(cards)} storefront cards; {len(matches)} matching shoes; stock unverified"
+        if summary:
+            detail += f"; {summary}"
+        raise AdapterVisible(detail)

@@ -109,6 +109,8 @@ class DropTarget:
     def validate(self) -> None:
         if not re.fullmatch(r"[a-z][a-z0-9_-]{1,63}", self.id):
             raise ValueError(f"invalid drop id: {self.id!r}")
+        if self.adapter == "shopify_visible" and self.purchase is not None:
+            raise ValueError("visible catalog adapter cannot have a purchase policy")
         parsed = urlparse(self.store)
         if parsed.scheme != "https" or not parsed.netloc:
             raise ValueError(f"drop {self.id}: store must be an https URL")
@@ -205,4 +207,6 @@ class Observation:
             "status": self.status,
             "candidates": [item.public_dict() for item in self.candidates],
         }
+        if self.status == "catalog_visible":
+            payload["detail"] = self.detail
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()

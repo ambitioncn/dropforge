@@ -11,6 +11,12 @@ in an OpenClaw managed browser only when access is blocked. CAPTCHA, queue and
 password pages remain `blocked`; the adapter never clicks, logs in or mutates a
 cart.
 
+`shopify_visible` is a separate, headed-browser-only mode that observes rendered
+storefront product cards without calling a blocked product JSON endpoint. It
+records `catalog_visible` changes and public titles, but produces **zero purchase
+candidates**: a card does not prove stock, sizes, variants or checkout access.
+Configuring a purchase policy for this mode is rejected.
+
 The `sfcc_category` adapter monitors public Salesforce Commerce Cloud category
 pages, including explicit catalog-wide change detection with
 `match.all_products = true`. Access limits remain `blocked`, and this read-only

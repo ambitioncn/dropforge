@@ -5,7 +5,7 @@ import random
 import time
 from collections.abc import Callable
 
-from .adapters.base import Adapter, AdapterBlocked, AdapterError
+from .adapters.base import Adapter, AdapterBlocked, AdapterError, AdapterVisible
 from .models import Candidate, DropTarget, Observation
 from .state import StateStore
 
@@ -49,6 +49,8 @@ class MonitorEngine:
                         checked_at,
                         candidates,
                     )
+                except AdapterVisible as exc:
+                    observation = Observation(target.id, "catalog_visible", checked_at, detail=str(exc))
                 except AdapterBlocked as exc:
                     observation = Observation(target.id, "blocked", checked_at, detail=str(exc))
                 except AdapterError as exc:

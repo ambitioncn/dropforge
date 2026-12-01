@@ -4,6 +4,9 @@
 
 - Discovery is read-only and respects access-control, queue, rate-limit,
   storefront-password, and CAPTCHA states.
+- Visible-catalog discovery reads rendered public product cards only. It never
+  interprets a displayed card as stock or a purchasable variant, emits no
+  purchase candidates, and rejects a purchase policy. It requires headed Chrome.
 - Matching rejects ambiguity and enforces exact candidate, variant, quantity,
   currency, unit-price, cart-total, and final-total policy.
 - Checkout submission needs a fresh, one-use authorization bound to the intent
