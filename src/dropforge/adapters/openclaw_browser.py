@@ -69,13 +69,27 @@ if (document.querySelector(blockedSelector) ||
   return {dropforgeVersion: 1, status: 'blocked', reason: 'browser challenge or storefront password detected'};
 }
 const cards = [];
+const clean = text => (text || '').replace(/\s+/g, ' ').trim();
+const action = node => [...node.querySelectorAll('a[href], button')]
+  .filter(el => el.getClientRects().length)
+  .slice(0, 5)
+  .map(el => {
+    if (el.tagName === 'A') {
+      const url = new URL(el.href, location.href);
+      return url.origin === location.origin ? url.pathname : '';
+    }
+    return clean(el.innerText).slice(0, 60);
+  }).filter(Boolean).sort().join(' | ').slice(0, 160);
 for (const tile of [...document.querySelectorAll('.RaffleMulti__item')].slice(0, 40)) {
   const heading = tile.querySelector('.PI__title');
   if (!heading || !heading.getClientRects().length) continue;
   const name = (heading.innerText || '').trim().slice(0, 160);
   if (!name) continue;
-  cards.push({title: name, label: (tile.innerText || '').replace(/\s+/g, ' ').trim().slice(0, 220),
-    sold_out: Boolean(tile.querySelector('.PI__out-of-stock'))});
+  const label = clean(tile.innerText).slice(0, 220);
+  const identity = label.replace(/\$[0-9,.]+/g, '').replace(/\bSOLD OUT\b/gi, '');
+  cards.push({key: 'hero:' + clean(identity).toLowerCase().slice(0, 180),
+    title: name, label, sold_out: Boolean(tile.querySelector('.PI__out-of-stock')),
+    action: action(tile)});
 }
 for (const anchor of [...document.querySelectorAll('a.PGI__title-link[href]')].slice(0, 100)) {
   if (!anchor.getClientRects().length) continue;
@@ -83,8 +97,10 @@ for (const anchor of [...document.querySelectorAll('a.PGI__title-link[href]')].s
   if (url.origin !== location.origin || !url.pathname.startsWith('/products/')) continue;
   const name = (anchor.innerText || '').trim().slice(0, 160);
   if (!name) continue;
-  cards.push({title: name, label: name,
-    sold_out: Boolean(anchor.closest('.PGI')?.querySelector('.PGI__out-of-stock'))});
+  const card = anchor.closest('.PGI') || anchor;
+  cards.push({key: 'product:' + url.pathname.slice(0, 180), title: name,
+    label: name, sold_out: Boolean(card.querySelector('.PGI__out-of-stock')),
+    action: action(card) || url.pathname.slice(0, 160)});
 }
 if (!cards.length) {
   return {dropforgeVersion: 1, status: 'blocked', reason: 'no visible product cards on storefront'};
@@ -326,19 +342,25 @@ class OpenClawVisibleCatalogAdapter:
         if not isinstance(cards, list) or not 1 <= len(cards) <= 100:
             raise AdapterError("browser visible catalog returned invalid cards")
         matches: list[str] = []
+        snapshot: list[tuple[str, str, bool, str]] = []
         for item in cards:
-            if not isinstance(item, dict) or not isinstance(item.get("title"), str):
+            if not isinstance(item, dict) or not all(
+                isinstance(item.get(key), str) for key in ("key", "title", "label", "action")
+            ) or not isinstance(item.get("sold_out"), bool):
                 raise AdapterError("browser visible catalog returned invalid card")
             title = " ".join(item["title"].split())[:160]
-            if not title:
-                continue
+            key = " ".join(item["key"].split())[:200]
+            label = " ".join(item["label"].split())[:220]
+            action = " ".join(item["action"].split())[:160]
+            if not title or not key or not label:
+                raise AdapterError("browser visible catalog returned empty card")
+            snapshot.append((key, label, item["sold_out"], action))
             product = Product(id="visible", title=title, handle="", url=target.store)
             if target.match.matches_product(product):
-                label = " ".join(str(item.get("label") or title).split())[:160]
                 state = "sold out" if item.get("sold_out") is True else "stock unknown"
-                matches.append(f"{label} ({state})")
+                matches.append(f"{label[:160]} ({state})")
         summary = "; ".join(sorted(set(matches))[:8])
         detail = f"{len(cards)} storefront cards; {len(matches)} matching shoes; stock unverified"
         if summary:
             detail += f"; {summary}"
-        raise AdapterVisible(detail)
+        raise AdapterVisible(detail, tuple(sorted(set(snapshot))))

@@ -15,7 +15,9 @@ cart.
 storefront product cards without calling a blocked product JSON endpoint. It
 records `catalog_visible` changes and public titles, but produces **zero purchase
 candidates**: a card does not prove stock, sizes, variants or checkout access.
-Configuring a purchase policy for this mode is rejected.
+Configuring a purchase policy for this mode is rejected. For Scout
+notifications and the human-confirmation workflow, see
+[Travis Scout](docs/travis-scout.md).
 
 The `sfcc_category` adapter monitors public Salesforce Commerce Cloud category
 pages, including explicit catalog-wide change detection with

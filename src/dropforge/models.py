@@ -191,6 +191,7 @@ class Observation:
     checked_at: float
     candidates: tuple[Candidate, ...] = ()
     detail: str | None = None
+    scout_snapshot: tuple[tuple[str, str, bool, str], ...] = ()
 
     def public_dict(self) -> dict[str, Any]:
         return {
@@ -199,6 +200,7 @@ class Observation:
             "checked_at": self.checked_at,
             "candidates": [item.public_dict() for item in self.candidates],
             "detail": self.detail,
+            "scout_snapshot": [list(card) for card in self.scout_snapshot],
         }
 
     @property
@@ -209,4 +211,5 @@ class Observation:
         }
         if self.status == "catalog_visible":
             payload["detail"] = self.detail
+            payload["scout_snapshot"] = self.scout_snapshot
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()

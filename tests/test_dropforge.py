@@ -218,9 +218,9 @@ class BrowserAdapterTests(unittest.TestCase):
                 self.script = script
                 self.require_headed = require_headed
                 return {"status": "catalog_visible", "cards": [
-                    {"title": "AIR FORCE 1 ‘07 RS", "label": "AIR FORCE 1 ‘07 RS WHITE SOLD OUT", "sold_out": True},
-                    {"title": "NEW JORDAN", "label": "NEW JORDAN", "sold_out": False},
-                    {"title": "CACTUS TEE", "label": "CACTUS TEE", "sold_out": False},
+                    {"key": "hero:white", "title": "AIR FORCE 1 ‘07 RS", "label": "AIR FORCE 1 ‘07 RS WHITE SOLD OUT", "sold_out": True, "action": ""},
+                    {"key": "hero:jordan", "title": "NEW JORDAN", "label": "NEW JORDAN", "sold_out": False, "action": ""},
+                    {"key": "product:tee", "title": "CACTUS TEE", "label": "CACTUS TEE", "sold_out": False, "action": "/products/tee"},
                 ]}
 
         client = Client()
@@ -239,6 +239,24 @@ class BrowserAdapterTests(unittest.TestCase):
         self.assertNotIn("fetch(", client.script)
         self.assertEqual(client.script, VISIBLE_CATALOG_SCRIPT)
         self.assertTrue(client.require_headed)
+
+    def test_scout_snapshot_tracks_nonshoe_and_action_changes(self):
+        base = Observation("shoes", "catalog_visible", 1, detail="3 matching shoes", scout_snapshot=(
+            ("hero:white", "AIR FORCE 1 WHITE SOLD OUT", True, ""),
+            ("product:tee", "CACTUS TEE", False, "/products/tee"),
+        ))
+        apparel = Observation("shoes", "catalog_visible", 2, detail=base.detail, scout_snapshot=(
+            ("hero:white", "AIR FORCE 1 WHITE SOLD OUT", True, ""),
+            ("product:tee", "CACTUS TEE 2", False, "/products/tee"),
+        ))
+        action = Observation("shoes", "catalog_visible", 3, detail=base.detail, scout_snapshot=(
+            ("hero:white", "AIR FORCE 1 WHITE SOLD OUT", True, "/products/air-force"),
+            ("product:tee", "CACTUS TEE", False, "/products/tee"),
+        ))
+        self.assertNotEqual(base.digest, apparel.digest)
+        self.assertNotEqual(base.digest, action.digest)
+        self.assertEqual(base.candidates, ())
+        self.assertEqual(len(base.public_dict()["scout_snapshot"]), 2)
 
     def test_visible_catalog_refuses_headless_browser_before_open(self):
         calls = []

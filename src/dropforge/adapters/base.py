@@ -16,6 +16,10 @@ class AdapterBlocked(AdapterError):
 class AdapterVisible(AdapterError):
     """Storefront cards are visible, but inventory and variants are unverified."""
 
+    def __init__(self, detail: str, snapshot: tuple[tuple[str, str, bool, str], ...] = ()):
+        super().__init__(detail)
+        self.snapshot = snapshot
+
 
 class Adapter(Protocol):
     def discover(self, target: DropTarget) -> list[Product]: ...

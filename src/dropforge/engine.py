@@ -50,7 +50,10 @@ class MonitorEngine:
                         candidates,
                     )
                 except AdapterVisible as exc:
-                    observation = Observation(target.id, "catalog_visible", checked_at, detail=str(exc))
+                    observation = Observation(
+                        target.id, "catalog_visible", checked_at,
+                        detail=str(exc), scout_snapshot=exc.snapshot,
+                    )
                 except AdapterBlocked as exc:
                     observation = Observation(target.id, "blocked", checked_at, detail=str(exc))
                 except AdapterError as exc:
